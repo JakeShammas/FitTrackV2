@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FitTrack Dashboard</title>
+  <link rel="stylesheet" href="CSS/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    /* Dashboard-specific sizing to ensure a large chart */
+    .big-chart {
+      margin-top: 25px;
+      padding: 24px;
+      width: 100%;
+      max-width: 1100px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .big-chart canvas { width: 100% !important; height: 420px !important; }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 18px;
+      margin-top: 18px;
+    }
+    @media (max-width: 1024px) { .two-col { grid-template-columns: 1fr; } }
+
+    .goal-card .row { display: flex; gap: 8px; align-items: center; }
+    .goal-card .small { color: #6b7280; margin-top: 6px; }
+    .goal-card .progressbar { margin-top: 8px; }
+    .goal-card input { max-width: 180px; }
+
+    /* Better alignment for the Meals progress bar inside the card */
+    .meal-progress { margin-top: 4px; width: 90%; margin-left: auto; margin-right: auto; }
+  </style>
+</head>
+
+<body>
+  <header class="topnav">
+    <div class="logo">FitTrack</div>
+    <nav>
+      <a class="active" href="index.html">Dashboard</a>
+      <a href="workouts.html">Workouts</a>
+      <a href="meals.html">Meals</a>
+      <a href="progress.html">Progress</a>
+      <a href="goals.html">Goals</a>
+    </nav>
+    <button id="themeToggle">🌙</button>
+  </header>
+
+  <main class="container">
+    <h2>Today's Overview</h2>
+    <label for="historyDate">Select a date:</label>
+    <input type="date" id="historyDate" />
+
+    <!-- Overview cards -->
+    <div class="grid-4" style="margin-top:10px;">
+      <a href="workouts.html" class="card">
+        <img src="https://cdn-icons-png.flaticon.com/128/1040/1040230.png" class="icon" alt="">
+        <h3>Workouts</h3>
+        <p id="outKcal">0 kcal</p>
+      </a>
+
+      <a href="meals.html" class="card">
+        <img src="https://cdn-icons-png.flaticon.com/128/3480/3480629.png" class="icon" alt="">
+        <h3>Meals</h3>
+        <p id="inKcal">0 kcal</p>
+        <div class="progressbar meal-progress">
+          <div id="calGoalBar"></div>
+        </div>
+      </a>
+
+      <a href="progress.html" class="card">
+        <img src="https://cdn-icons-png.flaticon.com/128/828/828509.png" class="icon" alt="">
+        <h3>Weight</h3>
+        <p id="weightText">No weigh-ins yet</p>
+      </a>
+
+      <a href="goals.html" class="card">
+        <img src="https://cdn-icons-png.flaticon.com/128/992/992700.png" class="icon" alt="">
+        <h3>Goals</h3>
+        <p id="goalText">0 goals</p>
+      </a>
+    </div>
+
+    <!-- Big weekly chart + daily calorie goal side panel -->
+    <div class="two-col">
+      <div class="card big-chart">
+        <h3>Weekly Calories (In vs Out)</h3>
+        <canvas id="weeklyChart"></canvas>
+      </div>
+
+      <div class="card goal-card">
+        <h3>Daily Calorie Goal</h3>
+        <div class="row" style="margin-top:8px;">
+          <input type="number" id="goalInput" placeholder="Set goal (kcal)" />
+          <button id="saveGoalBtn" type="button">Save Goal</button>
+        </div>
+        <div class="small">
+          <span id="todayIntakeText">Today's intake: 0 kcal</span>
+          <span id="goalTextInline" style="margin-left:8px;">/ 2000 kcal</span>
+        </div>
+        <div class="progressbar">
+          <div id="goalProgressBar"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">© 2025 FitTrack Dashboard</footer>
+
+  <script>
+    // ---------- Persistent Dark Mode ----------
+    const themeToggle = document.getElementById("themeToggle");
+    if (localStorage.getItem("theme") === "dark") document.body.classList.add("dark");
+    themeToggle.addEventListener("click", () => {
+      document.body.classList.toggle("dark");
+      localStorage.setItem("theme", document.body.classList.contains("dark") ? "dark" : "light");
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      let state = JSON.parse(localStorage.getItem("fittrack")) || {
+        workouts: [], meals: [], weights: [], goals: [], calGoal: 2000
+      };
+
+      const datePicker       = document.getElementById("historyDate");
+      const weeklyCanvas     = document.getElementById("weeklyChart");
+      const inKcalEl         = document.getElementById("inKcal");
+      const outKcalEl        = document.getElementById("outKcal");
+      const weightTextEl     = document.getElementById("weightText");
+      const goalsTextEl      = document.getElementById("goalText");
+      const calGoalBar       = document.getElementById("calGoalBar");
+      const goalInput        = document.getElementById("goalInput");
+      const saveGoalBtn      = document.getElementById("saveGoalBtn");
+      const todayIntakeText  = document.getElementById("todayIntakeText");
+      const goalTextInline   = document.getElementById("goalTextInline");
+      const goalProgressBar  = document.getElementById("goalProgressBar");
+
+      datePicker.valueAsDate = new Date();
+      goalInput.value = state.calGoal || 2000;
+      goalTextInline.textContent = `/ ${state.calGoal || 2000} kcal`;
+
+      function sameDay(a, b = Date.now()) {
+        const da = new Date(a), db = new Date(b);
+        return da.getFullYear() === db.getFullYear() &&
+               da.getMonth() === db.getMonth() &&
+               da.getDate() === db.getDate();
+      }
+      function saveState(){ localStorage.setItem("fittrack", JSON.stringify(state)); }
+
+      function todayIntake(selectedDate = new Date()) {
+        return state.meals
+          .filter(m => sameDay(m.ts, selectedDate))
+          .reduce((sum, m) => sum + (m.calories || 0), 0);
+      }
+      function todayBurn(selectedDate = new Date()) {
+        return state.workouts
+          .filter(w => sameDay(w.ts, selectedDate))
+          .reduce((sum, w) => sum + (w.calories || 0), 0);
+      }
+
+      // Render the 4 overview tiles + goal progress elements
+      function renderOverview(selectedDate = new Date()) {
+        const kcalIn  = todayIntake(selectedDate);
+        const kcalOut = todayBurn(selectedDate);
+
+        inKcalEl.textContent  = `${kcalIn} kcal`;
+        outKcalEl.textContent = `${kcalOut} kcal`;
+
+        if (state.weights.length > 0) {
+          const last = state.weights[state.weights.length - 1].lb;
+          weightTextEl.textContent = `${last} lbs`;
+        } else {
+          weightTextEl.textContent = "No weigh-ins yet";
+        }
+
+        goalsTextEl.textContent = `${state.goals.filter(g => g.done).length} goals`;
+
+        // Meals card progress bar (same as before)
+        const pctMeals = Math.min((kcalIn / (state.calGoal || 2000)) * 100, 100);
+        calGoalBar.style.width = pctMeals + "%";
+
+        // Daily Goal side card progress bar + labels
+        todayIntakeText.textContent = `Today's intake: ${kcalIn} kcal`;
+        goalTextInline.textContent  = `/ ${state.calGoal || 2000} kcal`;
+        goalProgressBar.style.width = pctMeals + "%";
+      }
+
+      let weeklyChart;
+      function renderWeeklyChart() {
+        const labels = [...Array(7)].map((_, i) => {
+          const d = new Date(); d.setDate(d.getDate() - (6 - i));
+          return d.toLocaleDateString("en-US", { weekday: "short" });
+        });
+
+        const days = [...Array(7)].map((_, i) => {
+          const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d;
+        });
+
+        const dataIn = days.map(d =>
+          state.meals.filter(m => sameDay(m.ts, d))
+                     .reduce((s,m) => s + (m.calories || 0), 0)
+        );
+        const dataOut = days.map(d =>
+          state.workouts.filter(w => sameDay(w.ts, d))
+                        .reduce((s,w) => s + (w.calories || 0), 0)
+        );
+
+        if (weeklyChart) weeklyChart.destroy();
+
+        weeklyChart = new Chart(weeklyCanvas, {
+          type: "line",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Calories In",
+                data: dataIn,
+                borderColor: "#007aff",
+                backgroundColor: "rgba(0,122,255,0.18)",
+                fill: true,
+                tension: 0.35
+              },
+              {
+                label: "Calories Out",
+                data: dataOut,
+                borderColor: "#ef4444",
+                backgroundColor: "rgba(239,68,68,0.18)",
+                fill: true,
+                tension: 0.35
+              }
+            ]
+          },
+          options: {
+            plugins: { legend: { display: true } },
+            scales: { y: { beginAtZero: true } }
+          }
+        });
+      }
+
+      // Goal saving
+      saveGoalBtn.addEventListener("click", () => {
+        const val = parseInt(goalInput.value, 10);
+        if (!isNaN(val) && val > 0) {
+          state.calGoal = val;
+          saveState();
+          renderOverview(new Date(datePicker.value));
+        }
+      });
+
+      // Date picker
+      datePicker.addEventListener("change", (e) => {
+        const selected = new Date(e.target.value);
+        const today    = new Date();
+        const s = selected.toISOString().split("T")[0];
+        const t = today.toISOString().split("T")[0];
+        const dateForRender = (s === t) ? today : selected;
+        renderOverview(dateForRender);
+      });
+
+      // Initial render
+      renderOverview();
+      renderWeeklyChart();
+    });
+  </script>
+</body>
+</html>

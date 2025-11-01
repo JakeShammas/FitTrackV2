@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meals - FitTrack</title>
+  <link rel="stylesheet" href="CSS/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+  <header class="topnav">
+    <div class="logo">FitTrack</div>
+    <nav>
+      <a href="index.html">Dashboard</a>
+      <a href="workouts.html">Workouts</a>
+      <a class="active" href="meals.html">Meals</a>
+      <a href="progress.html">Progress</a>
+      <a href="goals.html">Goals</a>
+    </nav>
+    <button id="themeToggle">🌙</button>
+  </header>
+
+  <main class="container">
+    <h2>Meal Tracker</h2>
+
+    <div class="two-column">
+      <!-- LEFT SIDE -->
+      <div class="panel left-panel">
+        <h3>Add Meal</h3>
+        <form id="mealForm">
+          <select id="mealType">
+            <option>Breakfast</option>
+            <option>Lunch</option>
+            <option>Dinner</option>
+            <option>Snack</option>
+          </select>
+          <input type="text" id="mealName" placeholder="Food Name" required />
+          <input type="number" id="mealCalories" placeholder="Calories (kcal)" required />
+
+          <div class="flex">
+            <input type="number" id="mealProtein" placeholder="Protein (g)" required />
+            <input type="number" id="mealCarbs" placeholder="Carbs (g)" required />
+          </div>
+
+          <input type="number" id="mealFat" placeholder="Fat (g)" required />
+          <button type="submit">+ Add Meal</button>
+        </form>
+
+        <div class="daily-goal">
+          <h4>Daily Calorie Goal</h4>
+          <input type="number" id="goalInput" placeholder="Enter goal (kcal)">
+          <button id="saveGoalBtn">Save Goal</button>
+          <p id="goalText">Today's intake: 0 / 2000 kcal</p>
+          <div class="progressbar">
+            <div id="goalProgress"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT SIDE -->
+      <div class="panel right-panel">
+        <h3>Meals Today</h3>
+        <table id="mealTable">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Type</th>
+              <th>Food</th>
+              <th>kcal</th>
+              <th>P/C/F</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="mealList"></tbody>
+        </table>
+        <p id="totalMealText">Total: 0 kcal</p>
+
+        <canvas id="macroChart"></canvas>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">© 2025 FitTrack Dashboard</footer>
+
+  <script>
+    // ---------- DARK MODE ----------
+    const themeToggle = document.getElementById("themeToggle");
+    if (localStorage.getItem("theme") === "dark") {
+      document.body.classList.add("dark");
+    }
+    themeToggle.addEventListener("click", () => {
+      document.body.classList.toggle("dark");
+      localStorage.setItem(
+        "theme",
+        document.body.classList.contains("dark") ? "dark" : "light"
+      );
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      let state = JSON.parse(localStorage.getItem("fittrack")) || {
+        workouts: [],
+        meals: [],
+        weights: [],
+        goals: [],
+        calGoal: 2000
+      };
+
+      const form = document.getElementById("mealForm");
+      const list = document.getElementById("mealList");
+      const goalInput = document.getElementById("goalInput");
+      const saveGoalBtn = document.getElementById("saveGoalBtn");
+      const goalText = document.getElementById("goalText");
+      const goalProgress = document.getElementById("goalProgress");
+      const totalMealText = document.getElementById("totalMealText");
+      const macroChartCanvas = document.getElementById("macroChart");
+      let macroChart;
+
+      function saveState() {
+        localStorage.setItem("fittrack", JSON.stringify(state));
+      }
+
+      function sameDay(a, b = Date.now()) {
+        const da = new Date(a);
+        const db = new Date(b);
+        return (
+          da.getFullYear() === db.getFullYear() &&
+          da.getMonth() === db.getMonth() &&
+          da.getDate() === db.getDate()
+        );
+      }
+
+      function renderMeals() {
+        const todayMeals = state.meals.filter((m) => sameDay(m.ts));
+        list.innerHTML = "";
+
+        let totalCalories = 0, totalProtein = 0, totalCarbs = 0, totalFat = 0;
+
+        todayMeals.forEach((m) => {
+          totalCalories += m.calories;
+          totalProtein += m.protein;
+          totalCarbs += m.carbs;
+          totalFat += m.fat;
+
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+            <td>${m.type}</td>
+            <td>${m.name}</td>
+            <td>${m.calories}</td>
+            <td>${m.protein}/${m.carbs}/${m.fat}</td>
+            <td><button class="delete-btn">X</button></td>
+          `;
+          tr.querySelector(".delete-btn").addEventListener("click", () => {
+            state.meals = state.meals.filter((x) => x.ts !== m.ts);
+            saveState();
+            renderMeals();
+          });
+          list.appendChild(tr);
+        });
+
+        totalMealText.textContent = `Total: ${totalCalories} kcal`;
+        goalText.textContent = `Today's intake: ${totalCalories} / ${state.calGoal} kcal`;
+
+        const pct = Math.min(100, (totalCalories / state.calGoal) * 100);
+        goalProgress.style.width = pct + "%";
+
+        drawMacroChart(totalProtein, totalCarbs, totalFat);
+      }
+
+      function drawMacroChart(protein, carbs, fat) {
+        const data = [protein, carbs, fat];
+        const labels = ["Protein", "Carbs", "Fat"];
+        const colors = ["#3b82f6", "#22c55e", "#f97316"];
+
+        if (macroChart) macroChart.destroy();
+        macroChart = new Chart(macroChartCanvas, {
+          type: "doughnut",
+          data: {
+            labels,
+            datasets: [
+              {
+                data,
+                backgroundColor: colors,
+                borderWidth: 2
+              },
+            ],
+          },
+          options: {
+            plugins: {
+              legend: {
+                labels: {
+                  color: document.body.classList.contains("dark")
+                    ? "#f3f4f6"
+                    : "#111827",
+                },
+              },
+            },
+          },
+        });
+      }
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const type = document.getElementById("mealType").value;
+        const name = document.getElementById("mealName").value.trim();
+        const calories = parseInt(document.getElementById("mealCalories").value.trim());
+        const protein = parseInt(document.getElementById("mealProtein").value.trim());
+        const carbs = parseInt(document.getElementById("mealCarbs").value.trim());
+        const fat = parseInt(document.getElementById("mealFat").value.trim());
+
+        if (name && !isNaN(calories)) {
+          state.meals.push({ type, name, calories, protein, carbs, fat, ts: Date.now() });
+          saveState();
+          form.reset();
+          renderMeals();
+        }
+      });
+
+      saveGoalBtn.addEventListener("click", () => {
+        const val = parseInt(goalInput.value);
+        if (!isNaN(val) && val > 0) {
+          state.calGoal = val;
+          saveState();
+          goalInput.value = "";
+          renderMeals();
+        }
+      });
+
+      renderMeals();
+    });
+  </script>
+</body>
+</html>
